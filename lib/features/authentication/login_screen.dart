@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/config/supabase_config.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/feshta_text_field.dart';
 import '../../data/mock/mock_data.dart';
 import '../../data/models/user_model.dart';
+import '../../data/repositories/supabase_repository.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -29,10 +31,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  void _signIn([UserRole? overrideRole]) {
+  Future<void> _signIn([UserRole? overrideRole]) async {
     if (overrideRole == null && !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
+
+    if (SupabaseConfig.isConfigured) {
+      try {
+        final repo = SupabaseRepository();
+        final res = await repo.signIn(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+        final uid = res.user?.id;
+        if (uid != null) {
+          final profile = await repo.fetchProfileWithRole(uid);
+          if (profile != null && mounted) {
+            final roleStr = profile['role'] as String? ?? 'customer';
+            final role = UserRole.values.firstWhere(
+              (r) => r.name == roleStr,
+              orElse: () => UserRole.customer,
+            );
+            ref.read(currentUserProvider.notifier).state = AppUser(
+              id: uid,
+              fullName: profile['full_name'] as String? ?? 'FESHTA User',
+              email: profile['email'] as String? ?? _emailController.text.trim(),
+              phone: profile['phone'] as String? ?? '',
+              role: role,
+              isActive: (profile['status'] as String? ?? 'active') == 'active',
+            );
+            return;
+          }
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Sign in failed: $e')),
+          );
+        }
+        return;
+      }
+    }
+
     final role = overrideRole ?? _selectedRole;
     final user = MockData.users.firstWhere(
       (u) => u.role == role,
@@ -40,6 +80,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
     ref.read(currentUserProvider.notifier).state = user;
 
+    if (!mounted) return;
     switch (role) {
       case UserRole.customer:
         context.go('/customer/home');
